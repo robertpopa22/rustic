@@ -43,7 +43,7 @@ docs. Estimated 70 % of the map is verified by running; the rest is marked D or 
 |---|---|---|---|
 | Creates lock files in `locks/` | yes, for every operation | upstream: never. **Fork: with `--restic-locks`, like restic** (non-exclusive on open, exclusive for prune/forget/check/repair/rewrite --forget/config, refresh, removal) (R) | **+** opt-in |
 | Honours locks of other clients | yes; `prune` with a backup running exits 11 | upstream: no, `rustic prune` ran while a restic backup held a lock (R). **Fork: prune, forget, key remove, repair index/snapshots and config refuse while restic holds a lock (R)**; `--ignore-restic-locks` overrides | **+** partly |
-| `unlock` | yes | **fork: `unlock`, `--remove-all`** (R); stale = age, and dead PID on the same host on Unix only | **+** |
+| `unlock` | yes | **fork: `unlock`, `--remove-all`** (R); stale = older than 30 min, or same host and the PID no longer runs (Unix and Windows, like restic; on Windows via `tasklist`, so another user's live process keeps its lock where restic would remove it) | **+** |
 | `--no-lock`, `--retry-lock` | yes | fork: `--ignore-restic-locks` ≈ `--no-lock`; no `--retry-lock` | ~ |
 | Two-phase prune (safe concurrent prune) | no | yes | + rustic |
 
@@ -93,7 +93,7 @@ restic locks and refuse (or wait) before exclusive operations, and ideally write
 
 ## 4. Global options (H)
 
-restic-only: `--cacert`, `--tls-client-cert`, `--insecure-tls`, `--cleanup-cache`,
+restic-only: `--tls-client-cert`, `--insecure-tls`, `--cleanup-cache`,
 `--compression` (rustic: in-repo config), `--pack-size` (in-repo config),
 `--limit-download/--limit-upload` (rustic: opendal throttle only), `--key-hint`,
 `--repository-file`, `--http-user-agent`, `--stuck-request-timeout`, `--retry-lock`,
@@ -129,7 +129,8 @@ Host/path/tag filters are global in rustic (`--filter-host`, `--filter-paths`,
 | s3, swift, b2, azure, gs | yes | via opendal | = (D) |
 | rclone | via stdio | via http on localhost | ≠ (D) |
 | dropbox, ftp, gdrive, onedrive, webdav, pcloud, … | no | yes | + rustic |
-| `--cacert`, client TLS cert | yes | no | – |
+| `--cacert` | yes | fork: `http-cacert` repo option (`RUSTIC_REPO_OPT_HTTP_CACERT`), the given PEM bundle is the only trusted root, like restic | = |
+| client TLS cert | yes | no | – |
 
 ## 7. Format
 
