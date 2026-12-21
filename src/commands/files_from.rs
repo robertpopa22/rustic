@@ -260,12 +260,13 @@ fn match_chunk<'a>(mut chunk: &str, mut s: &'a str) -> Result<(&'a str, bool), B
         match first {
             '[' => {
                 // character class
-                let mut r = '\0';
-                if !failed {
+                let r = if failed {
+                    '\0'
+                } else {
                     let c = s.chars().next().unwrap_or_default();
                     s = &s[c.len_utf8()..];
-                    r = c;
-                }
+                    c
+                };
                 chunk = &chunk[1..];
                 // possibly negated
                 let mut negated = false;
@@ -512,7 +513,7 @@ pub(crate) struct ListedSources {
 }
 
 enum ListedRoot {
-    Local(LocalSource),
+    Local(Box<LocalSource>),
     Symlink(PathBuf),
 }
 
@@ -533,12 +534,12 @@ impl ListedSources {
                         }
                     })
                     .collect();
-                roots.push(ListedRoot::Local(LocalSource::new(
+                roots.push(ListedRoot::Local(Box::new(LocalSource::new(
                     opts.ignore_save_opts,
                     &opts.excludes,
                     &opts.ignore_filter_opts,
                     &paths,
-                )?));
+                )?)));
             }
         }
         Ok(Self {
@@ -565,6 +566,10 @@ impl ReadSource for ListedSources {
     }
 
     fn entries(&self) -> Self::Iter {
+        #[expect(
+            clippy::needless_collect,
+            reason = "The returned iterator owns its child iterators without borrowing self"
+        )]
         let roots: Vec<Self::Iter> = self
             .roots
             .iter()
@@ -593,6 +598,10 @@ impl ReadSource for ListedSources {
     }
 }
 
+#[expect(
+    clippy::literal_string_with_formatting_args,
+    reason = "RusticError substitutes the attached path"
+)]
 fn read_symlink(
     path: &Path,
     save_opts: LocalSourceSaveOptions,
@@ -607,7 +616,7 @@ fn read_symlink(
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+        .unwrap_or_else(|| Path::new("."));
     let name = path.file_name().ok_or_else(error)?.to_owned();
 
     // The local walker follows symlink roots but preserves links encountered within a directory.
@@ -726,8 +735,8 @@ mod tests {
         ];
         for (pattern, name, want) in cases {
             // like Go's test on Windows: use the native separator
-            let pattern = pattern.replace('/', &MAIN_SEPARATOR.to_string());
-            let name = name.replace('/', &MAIN_SEPARATOR.to_string());
+            let pattern = pattern.replace('/', path::MAIN_SEPARATOR_STR);
+            let name = name.replace('/', path::MAIN_SEPARATOR_STR);
             assert_eq!(
                 &match_pattern(&pattern, &name),
                 want,
