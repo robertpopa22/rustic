@@ -60,6 +60,8 @@ RusticConfig {
         },
         repo: RepositoryOptions {
             no_cache: false,
+            ignore_restic_locks: false,
+            restic_locks: false,
             cache_dir: None,
             warm_up: false,
             warm_up_command: None,
@@ -157,6 +159,8 @@ RusticConfig {
             no_require_git: false,
             custom_ignorefiles: [],
             exclude_if_present: [],
+            exclude_if_present_with_header: [],
+            exclude_caches: false,
             exclude_if_xattr: [],
             one_file_system: false,
             exclude_larger_than: None,

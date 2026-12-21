@@ -6178,7 +6178,7 @@ dependencies = [
 [[package]]
 name = "rustic_backend"
 version = "0.8.0"
-source = "git+https://github.com/robertpopa22/rustic_core?rev=183ce5e770d7ce040c2c82626bcf23d8b6a06d35#183ce5e770d7ce040c2c82626bcf23d8b6a06d35"
+source = "git+https://github.com/robertpopa22/rustic_core?rev=a16b0a48c67b8c9e65797644ca6b2825572b7d8a#a16b0a48c67b8c9e65797644ca6b2825572b7d8a"
 dependencies = [
  "aho-corasick",
  "backon",
@@ -6217,7 +6217,7 @@ checksum = "fbcebf2228827bc4b61cb54dfd84cf43aacf06ca2dfe4c014b136a0e32b876e2"
 [[package]]
 name = "rustic_core"
 version = "0.14.0"
-source = "git+https://github.com/robertpopa22/rustic_core?rev=183ce5e770d7ce040c2c82626bcf23d8b6a06d35#183ce5e770d7ce040c2c82626bcf23d8b6a06d35"
+source = "git+https://github.com/robertpopa22/rustic_core?rev=a16b0a48c67b8c9e65797644ca6b2825572b7d8a#a16b0a48c67b8c9e65797644ca6b2825572b7d8a"
 dependencies = [
  "aes256ctr_poly1305aes",
  "backon",
@@ -6274,7 +6274,7 @@ dependencies = [
 [[package]]
 name = "rustic_testing"
 version = "0.5.0"
-source = "git+https://github.com/robertpopa22/rustic_core?rev=183ce5e770d7ce040c2c82626bcf23d8b6a06d35#183ce5e770d7ce040c2c82626bcf23d8b6a06d35"
+source = "git+https://github.com/robertpopa22/rustic_core?rev=a16b0a48c67b8c9e65797644ca6b2825572b7d8a#a16b0a48c67b8c9e65797644ca6b2825572b7d8a"
 dependencies = [
  "aho-corasick",
  "bytes",

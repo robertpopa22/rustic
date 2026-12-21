@@ -24,6 +24,8 @@ run-finally = []
 
 [repository]
 no-cache = false
+ignore-restic-locks = false
+restic-locks = false
 warm-up = false
 
 [repository.options]
