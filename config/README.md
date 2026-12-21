@@ -59,9 +59,23 @@ options. Therefore `commandline arguments` have the highest precedence.
 Configuration files can be placed in the user's local config directory, e.g.
 `~/.config/rustic/` or in the global config dir, e.g. `/etc/rustic/`. You can
 use different config files, e.g. `myconfig.toml` and use the `-P` option to
-specify the profile name, e.g. `rustic -P myconfig`. env variables can be
-substituted in config files using the `profile-substitute-env` option. This
-allows extra customization possibilities.
+specify the profile name, e.g. `rustic -P myconfig`. The current directory is
+also searched, after the user and global config directories. For each directory,
+rustic looks for `myconfig.toml` first, then `myconfig.toml.jj2`. Specify either
+suffix explicitly to select only that file type. These rules also apply to
+profiles referenced through `use-profiles`.
+
+Files ending in `.toml.jj2` are rendered as MiniJinja templates before TOML
+parsing. Use `env("NAME")` to read a Unicode environment variable, or
+`env("NAME", "default")` to provide a default when it is not set. For example,
+`repository = "{{ env('MY_REPOSITORY', '/tmp/repo') }}"`. An unset variable
+without a default, a non-Unicode value, undefined template variables, and
+template errors cause configuration loading to fail. An empty environment
+variable is considered set and does not use the default. Ordinary `.toml` files
+are not rendered. The separate `profile-substitute-env` option substitutes
+environment variables before template rendering and TOML parsing; as with other
+profile options, it applies to subsequently loaded profiles, not the file that
+sets it.
 
 Examples for different configuration files can be found here in the
 [/config/](/config) directory.
@@ -96,6 +110,7 @@ If you want to contribute your own configuration, please
 | group-by               | Group snapshots by any combination of host,label,paths,tags e.g. for "latest"                      | "host,label,paths" |                          | RUSTIC_GROUP_BY                                  | --group-by, -g           |
 | check-index            | If true, check the index and read pack headers if index information is missing.                    | false              |                          | RUSTIC_CHECK_INDEX                               | --check-index            |
 | show-time-offset       | If true, show stored time with offset instead of converting to local time                          | false              | true                     | RUSTIC_SHOW_TIME_OFFSET                          | --show-time-offset       |
+| template-path          | path where jinja2 templates for output are stored to overwrite built-in templates                  | false              | true                     | RUSTIC_TEMPLATE_PATH                             | --template-path          |
 | prometheus             | URL of a Prometheus Push Gateway to push metrics to.                                               | Not set            | "http://gateway/"        | RUSTIC_PROMETHEUS                                | --prometheus             |
 | prometheus-user        | Username to authenticate to the Prometheus Push Gateway                                            | Not set            | "myuser"                 | RUSTIC_PROMETHEUS_USER                           | --prometheus-user        |
 | prometheus-pass        | Password to authenticate to the Prometheus Push Gateway                                            | Not set            | "secret"                 | RUSTIC_PROMETHEUS_PASS                           | --prometheus-pass        |

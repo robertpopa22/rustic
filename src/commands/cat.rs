@@ -36,13 +36,13 @@ enum CatSubCmd {
     Tree(TreeOpts),
     /// Display the masterkey
     Masterkey,
-    /// Display a key file (as stored, plain JSON)
+    /// Display a stored key file as JSON by ID or unique prefix
     Key(IdOpt),
     /// Display a lock file
     Lock(IdOpt),
-    /// Write a pack file to stdout (raw bytes)
+    /// Write raw pack bytes to stdout by ID or unique prefix
     Pack(IdOpt),
-    /// Write a blob (data or tree) to stdout
+    /// Write a data or tree blob to stdout by full ID
     Blob(IdOpt),
 }
 

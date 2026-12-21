@@ -11,6 +11,8 @@
 use std::os::unix::fs::symlink;
 
 use dircmp::Comparison;
+use std::{fs, time::Duration};
+
 use tempfile::{TempDir, tempdir};
 
 use assert_cmd::Command;
@@ -47,6 +49,211 @@ fn setup() -> TestResult<TempDir> {
         .stderr(predicate::str::contains("successfully added."));
 
     Ok(temp_dir)
+}
+
+#[test]
+fn test_backup_literal_source_lists() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let root = temp_dir.path();
+    fs::write(root.join("-"), "literal dash")?;
+    fs::write(root.join("#verbatim"), "no comment")?;
+    fs::write(root.join("raw,name"), "literal comma")?;
+    fs::write(root.join("sources.raw"), b"raw,name\0")?;
+
+    rustic_runner(&temp_dir)?
+        .timeout(Duration::from_secs(30))
+        .current_dir(root)
+        .args([
+            "backup",
+            "--files-from-verbatim",
+            "-",
+            "--files-from-raw",
+            "sources.raw",
+        ])
+        .write_stdin(b"\xef\xbb\xbf./-\r\n#verbatim\r\n".as_slice())
+        .assert()
+        .success();
+
+    for (name, contents) in [
+        ("-", "literal dash"),
+        ("#verbatim", "no comment"),
+        ("raw,name", "literal comma"),
+    ] {
+        rustic_runner(&temp_dir)?
+            .args(["dump", &format!("latest:/{name}")])
+            .assert()
+            .success()
+            .stdout(contents);
+    }
+
+    // A one-entry list containing "-" is also a local file, not backup stdin.
+    rustic_runner(&temp_dir)?
+        .timeout(Duration::from_secs(30))
+        .current_dir(root)
+        .args(["backup", "--files-from-raw", "-"])
+        .write_stdin(b"-\0".as_slice())
+        .assert()
+        .success();
+    rustic_runner(&temp_dir)?
+        .args(["dump", "latest:/-"])
+        .assert()
+        .success()
+        .stdout("literal dash");
+
+    Ok(())
+}
+
+#[test]
+fn test_backup_source_lists_report_missing_paths() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let root = temp_dir.path();
+    fs::write(root.join("present"), "present file")?;
+    fs::write(root.join("sources.txt"), "present\nmissing\n")?;
+
+    rustic_runner(&temp_dir)?
+        .current_dir(root)
+        .args([
+            "backup",
+            "--files-from-verbatim",
+            "sources.txt",
+            "missing-positional",
+        ])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("could not read source missing:"))
+        .stderr(predicate::str::contains(
+            "could not read source missing-positional:",
+        ));
+    rustic_runner(&temp_dir)?
+        .args(["dump", "latest:/present"])
+        .assert()
+        .success()
+        .stdout("present file");
+
+    fs::write(root.join("sources.txt"), "missing\n")?;
+    rustic_runner(&temp_dir)?
+        .current_dir(root)
+        .args(["backup", "--files-from-verbatim", "sources.txt"])
+        .assert()
+        .code(3);
+    rustic_runner(&temp_dir)?
+        .arg("snapshots")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("total: 1 snapshot(s)"));
+
+    Ok(())
+}
+
+#[test]
+fn test_backup_pattern_list_reports_missing_literal_paths() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let root = temp_dir.path();
+    fs::write(root.join("present.txt"), "matched file")?;
+
+    rustic_runner(&temp_dir)?
+        .current_dir(root)
+        .args(["backup", "--files-from", "-"])
+        .write_stdin("  *.txt\nno-match-*.png\nmissing-file\n")
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("does not match any files"))
+        .stderr(predicate::str::contains(
+            "could not read source missing-file:",
+        ));
+    rustic_runner(&temp_dir)?
+        .args(["dump", "latest:/present.txt"])
+        .assert()
+        .success()
+        .stdout("matched file");
+
+    Ok(())
+}
+
+#[test]
+fn test_backup_run_before_creates_source_list_and_source() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let root = temp_dir.path();
+
+    #[cfg(windows)]
+    let commands = r#""cmd /C copy list-template sources.txt", "cmd /C copy data-template data""#;
+    #[cfg(not(windows))]
+    let commands = r#""cp list-template sources.txt", "cp data-template data""#;
+
+    fs::write(root.join("list-template"), "data\n")?;
+    fs::write(root.join("data-template"), "created by hook")?;
+    fs::write(
+        root.join("hooks.toml"),
+        format!("[backup.hooks]\nrun-before = [{commands}]\n"),
+    )?;
+
+    rustic_runner(&temp_dir)?
+        .current_dir(root)
+        .args([
+            "-P",
+            "hooks",
+            "backup",
+            "--files-from-verbatim",
+            "sources.txt",
+        ])
+        .assert()
+        .success();
+    rustic_runner(&temp_dir)?
+        .args(["dump", "latest:/data"])
+        .assert()
+        .success()
+        .stdout("created by hook");
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn test_backup_source_lists_preserve_explicit_symlinks() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let root = temp_dir.path();
+    fs::create_dir(root.join("target-dir"))?;
+    fs::write(
+        root.join("target-dir").join("secret.txt"),
+        "skip link target",
+    )?;
+    fs::write(root.join("target-file"), "skip link target")?;
+    symlink("target-dir", root.join("dir-link"))?;
+    symlink("target-file", root.join("file-link"))?;
+    symlink("missing-target", root.join("dangling"))?;
+    let sources = format!(
+        "{}\0{}\0dangling\0",
+        root.join("dir-link").display(),
+        root.join("file-link").display()
+    );
+
+    rustic_runner(&temp_dir)?
+        .current_dir(root)
+        .args(["backup", "--files-from-raw", "-"])
+        .write_stdin(sources)
+        .assert()
+        .success();
+
+    let restored = root.join("restored");
+    rustic_runner(&temp_dir)?
+        .args(["restore", &format!("latest:{}", root.display())])
+        .arg(&restored)
+        .assert()
+        .success();
+    for (name, target) in [
+        ("dir-link", "target-dir"),
+        ("file-link", "target-file"),
+        ("dangling", "missing-target"),
+    ] {
+        assert_eq!(
+            fs::read_link(restored.join(name))?,
+            std::path::Path::new(target)
+        );
+    }
+    assert!(!restored.join("target-dir").exists());
+    assert!(!restored.join("target-file").exists());
+
+    Ok(())
 }
 
 #[test]
@@ -174,6 +381,125 @@ fn test_backup_records_cli_version_in_snapshot() -> TestResult<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+fn unreadable_backup_source() -> TestResult<Option<(TempDir, std::path::PathBuf)>> {
+    use std::fs::{self, File, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    let src = tempdir()?;
+    fs::write(src.path().join("ok.txt"), "ok")?;
+    let secret = src.path().join("secret.txt");
+    fs::write(&secret, "secret")?;
+    fs::set_permissions(&secret, Permissions::from_mode(0o000))?;
+
+    if File::open(&secret).is_ok() {
+        fs::set_permissions(&secret, Permissions::from_mode(0o644))?;
+        return Ok(None);
+    }
+
+    Ok(Some((src, secret)))
+}
+
+#[cfg(unix)]
+#[test]
+fn test_backup_unreadable_file_exits_3() -> TestResult<()> {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp_dir = setup()?;
+    let Some((src, secret)) = unreadable_backup_source()? else {
+        return Ok(());
+    };
+
+    let result = rustic_runner(&temp_dir)?
+        .arg("backup")
+        .arg(src.path())
+        .output()?;
+
+    // Restore permissions so TempDir cleanup succeeds
+    fs::set_permissions(&secret, Permissions::from_mode(0o644))?;
+
+    assert_eq!(
+        result.status.code(),
+        Some(3),
+        "stderr: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains("at least one source file could not be read"),
+        "stderr: {stderr}"
+    );
+
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn test_backup_unreadable_file_json_exit_error() -> TestResult<()> {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp_dir = setup()?;
+    let Some((src, secret)) = unreadable_backup_source()? else {
+        return Ok(());
+    };
+
+    let password = "test";
+    let repo_dir = temp_dir.path().join("repo");
+    let result = Command::new(env!("CARGO_BIN_EXE_rustic"))
+        .arg("-r")
+        .arg(&repo_dir)
+        .arg("--password")
+        .arg(password)
+        .arg("--json-progress")
+        .arg("backup")
+        .arg(src.path())
+        .output()?;
+
+    fs::set_permissions(&secret, Permissions::from_mode(0o644))?;
+
+    assert_eq!(
+        result.status.code(),
+        Some(3),
+        "stderr: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    let json_msgs: Vec<serde_json::Value> = stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+
+    assert!(
+        json_msgs.iter().any(|v| v["message_type"] == "error"),
+        "expected JSON error message in stderr: {stderr}"
+    );
+    let exit_error = json_msgs
+        .iter()
+        .find(|v| v["message_type"] == "exit_error")
+        .expect("expected JSON exit_error in stderr");
+    assert_eq!(exit_error["code"], 3);
+    assert!(
+        exit_error["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("at least one source file could not be read"))
+    );
+
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    let stdout_msgs: Vec<serde_json::Value> = stdout
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect();
+    assert!(
+        stdout_msgs.iter().any(|v| v["message_type"] == "summary"),
+        "expected JSON summary on stdout: {stdout}"
+    );
+
+    Ok(())
+}
+
 #[test]
 fn test_backup_and_restore_passes() -> TestResult<()> {
     let temp_dir = setup()?;
@@ -225,6 +551,111 @@ fn test_backup_and_restore_passes() -> TestResult<()> {
 }
 
 #[test]
+fn test_restore_never_keeps_type_conflicts_with_delete() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let src = temp_dir.path().join("source");
+    let dest = temp_dir.path().join("destination");
+    std::fs::create_dir_all(src.join("preserve-file"))?;
+    std::fs::write(src.join("preserve-file/child"), "snapshot child")?;
+    std::fs::write(src.join("preserve-directory"), "snapshot file")?;
+    std::fs::write(src.join("new"), "restore me")?;
+
+    rustic_runner(&temp_dir)?
+        .arg("backup")
+        .arg(&src)
+        .args(["--as-path", "/"])
+        .assert()
+        .success();
+
+    std::fs::create_dir_all(dest.join("preserve-directory"))?;
+    std::fs::write(dest.join("preserve-file"), "local file")?;
+    std::fs::write(dest.join("preserve-directory/child"), "local child")?;
+    std::fs::write(dest.join("extra"), "unrelated")?;
+
+    rustic_runner(&temp_dir)?
+        .args(["restore", "latest"])
+        .arg(&dest)
+        .args(["--overwrite", "never", "--delete", "--verify"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("verified 1 files"));
+
+    assert_eq!(
+        std::fs::read_to_string(dest.join("preserve-file"))?,
+        "local file"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dest.join("preserve-directory/child"))?,
+        "local child"
+    );
+    assert_eq!(std::fs::read_to_string(dest.join("new"))?, "restore me");
+    assert!(!dest.join("extra").exists());
+
+    rustic_runner(&temp_dir)?
+        .arg("--dry-run")
+        .args(["restore", "latest"])
+        .arg(&dest)
+        .arg("--verify")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "--verify requires an actual restore",
+        ));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn test_restore_never_keeps_hardlink_members_and_special_paths() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let src = temp_dir.path().join("source");
+    let dest = temp_dir.path().join("destination");
+    std::fs::create_dir(&src)?;
+    std::fs::write(src.join("a"), "snapshot a")?;
+    std::fs::hard_link(src.join("a"), src.join("b"))?;
+    std::fs::hard_link(src.join("a"), src.join("c"))?;
+    std::fs::write(src.join("d"), "snapshot d")?;
+    std::fs::hard_link(src.join("d"), src.join("e"))?;
+    symlink("a", src.join("special"))?;
+
+    rustic_runner(&temp_dir)?
+        .arg("backup")
+        .arg(&src)
+        .args(["--as-path", "/"])
+        .assert()
+        .success();
+
+    std::fs::create_dir(&dest)?;
+    for (name, content) in [
+        ("a", "local a"),
+        ("b", "local b"),
+        ("e", "local e"),
+        ("special", "local special"),
+    ] {
+        std::fs::write(dest.join(name), content)?;
+    }
+    rustic_runner(&temp_dir)?
+        .args(["restore", "latest"])
+        .arg(&dest)
+        .args(["--overwrite", "never", "--delete", "--verify"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("verified 2 files"));
+
+    for (name, content) in [
+        ("a", "local a"),
+        ("b", "local b"),
+        ("c", "snapshot a"),
+        ("d", "snapshot d"),
+        ("e", "local e"),
+        ("special", "local special"),
+    ] {
+        assert_eq!(std::fs::read_to_string(dest.join(name))?, content, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
 fn test_ls_json_long_has_metadata() -> TestResult<()> {
     let temp_dir = setup()?;
     let backup = src_snapshot()?.into_path();
@@ -258,6 +689,100 @@ fn test_ls_json_long_has_metadata() -> TestResult<()> {
         assert!(file["mtime"].is_string());
         assert!(file["size"].is_u64());
     }
+
+    Ok(())
+}
+
+#[test]
+fn test_copy_to_failing_target_fails() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let backup = src_snapshot()?.into_path();
+
+    rustic_runner(&temp_dir)?
+        .arg("backup")
+        .arg(backup.path())
+        .assert()
+        .success();
+
+    // a target profile whose repository doesn't exist
+    let target = temp_dir.path().join("target");
+    std::fs::write(
+        target.with_extension("toml"),
+        format!(
+            "[repository]\nrepository = {:?}\npassword = \"test\"\n",
+            temp_dir.path().join("nowhere")
+        ),
+    )?;
+
+    rustic_runner(&temp_dir)?
+        .arg("copy")
+        .arg("--target")
+        .arg(&target)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("error copying to target"));
+
+    Ok(())
+}
+
+#[test]
+fn test_snapshots_table_is_ordered_by_time() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let source = temp_dir.path().join("source");
+    std::fs::create_dir(&source)?;
+
+    // Each snapshot has different content, so each one has its own tree.
+    for i in 0..8 {
+        std::fs::write(source.join("file.txt"), format!("content {i}"))?;
+        rustic_runner(&temp_dir)?
+            .arg("backup")
+            .arg(&source)
+            .assert()
+            .success();
+    }
+
+    let json_output = rustic_runner(&temp_dir)?
+        .args(["snapshots", "--json"])
+        .output()?;
+    assert!(json_output.status.success());
+    let snapshots: serde_json::Value = serde_json::from_slice(&json_output.stdout)?;
+    let expected: Vec<String> = snapshots[0]["snapshots"]
+        .as_array()
+        .expect("snapshots are a list")
+        .iter()
+        .map(|sn| sn["id"].as_str().expect("id is a string")[..8].to_string())
+        .collect();
+    assert_eq!(expected.len(), 8);
+
+    let table_output = rustic_runner(&temp_dir)?.arg("snapshots").output()?;
+    assert!(table_output.status.success());
+    let stdout = String::from_utf8(table_output.stdout)?;
+    let table_rows: Vec<(String, String)> = stdout
+        .lines()
+        .filter_map(|line| line.strip_prefix("| "))
+        .filter_map(|line| {
+            let mut cells = line.split('|');
+            let id = cells.next()?.trim();
+            let time = cells.next()?.trim();
+            expected
+                .iter()
+                .any(|expected_id| expected_id == id)
+                .then(|| (id.to_string(), time.to_string()))
+        })
+        .collect();
+
+    assert_eq!(
+        table_rows
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>(),
+        expected,
+        "the snapshots table is not ordered by time: {stdout}"
+    );
+    assert!(
+        table_rows.windows(2).all(|pair| pair[0].1 <= pair[1].1),
+        "the snapshots table timestamps are not in chronological order: {stdout}"
+    );
 
     Ok(())
 }
