@@ -119,6 +119,9 @@ RusticConfig {
     backup: BackupCmd {
         cli_sources: [],
         cli_name: [],
+        files_from: [],
+        files_from_verbatim: [],
+        files_from_raw: [],
         ls: false,
         name: None,
         stdin_filename: None,
