@@ -146,6 +146,31 @@ fn test_backup_source_lists_report_missing_paths() -> TestResult<()> {
 }
 
 #[test]
+fn test_backup_pattern_list_reports_missing_literal_paths() -> TestResult<()> {
+    let temp_dir = setup()?;
+    let root = temp_dir.path();
+    fs::write(root.join("present.txt"), "matched file")?;
+
+    rustic_runner(&temp_dir)?
+        .current_dir(root)
+        .args(["backup", "--files-from", "-"])
+        .write_stdin("  *.txt\nno-match-*.png\nmissing-file\n")
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("does not match any files"))
+        .stderr(predicate::str::contains(
+            "could not read source missing-file:",
+        ));
+    rustic_runner(&temp_dir)?
+        .args(["dump", "latest:/present.txt"])
+        .assert()
+        .success()
+        .stdout("matched file");
+
+    Ok(())
+}
+
+#[test]
 fn test_backup_run_before_creates_source_list_and_source() -> TestResult<()> {
     let temp_dir = setup()?;
     let root = temp_dir.path();

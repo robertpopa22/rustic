@@ -67,6 +67,14 @@ pub struct BackupCmd {
     #[serde(skip)]
     cli_name: Vec<String>,
 
+    /// Read backup sources from a file, one per line ("-" for stdin). Leading and trailing
+    /// whitespace is removed, empty lines and lines starting with '#' are ignored and glob
+    /// patterns are expanded (can be specified multiple times)
+    #[clap(long, value_name = "FILE", value_hint = ValueHint::FilePath, conflicts_with = "cli_name")]
+    #[merge(skip)]
+    #[serde(skip)]
+    files_from: Vec<PathBuf>,
+
     /// Read backup sources from a file, one per line, taken literally: no comments, no
     /// globbing, no whitespace removal ("-" for stdin; can be specified multiple times)
     #[clap(long, value_name = "FILE", value_hint = ValueHint::FilePath, conflicts_with = "cli_name")]
@@ -372,18 +380,23 @@ impl BackupCmd {
     }
 
     fn uses_files_from(&self) -> bool {
-        !self.files_from_verbatim.is_empty() || !self.files_from_raw.is_empty()
+        !self.files_from.is_empty()
+            || !self.files_from_verbatim.is_empty()
+            || !self.files_from_raw.is_empty()
     }
 
-    /// Positional sources plus the paths read from literal list files.
+    /// Positional sources plus the paths read from literal or pattern list files.
     fn sources_with_files_from(&self) -> Result<Vec<String>> {
         if self.stdin_command.is_some() || self.cli_sources.iter().any(|s| s == "-") {
             bail!(
-                "backing up stdin cannot be combined with --files-from-verbatim or --files-from-raw"
+                "backing up stdin cannot be combined with --files-from, --files-from-verbatim or --files-from-raw"
             );
         }
-        let mut sources =
-            super::files_from::collect(&self.files_from_verbatim, &self.files_from_raw)?;
+        let mut sources = super::files_from::collect(
+            &self.files_from,
+            &self.files_from_verbatim,
+            &self.files_from_raw,
+        )?;
         sources.extend(self.cli_sources.iter().cloned());
         if sources.is_empty() {
             bail!("nothing to backup, please specify source files/dirs");
