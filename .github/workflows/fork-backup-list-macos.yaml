@@ -20,8 +20,17 @@ jobs:
         with:
           persist-credentials: false
       - id: matrix
+        env:
+          LITERAL_HEAD: 3bd5061487cd46cbc09d52be97b313938c32b2c2
+          PATTERNS_HEAD: 91061688750ad9bb0982ebf428ede097a8839e18
         run: |
-          echo "prs=$(jq -c '[.[] | select(.name == "Fork #1")]' .github/fork-pr-ci/matrix.json)" >> "$GITHUB_OUTPUT"
+          revisions=$(jq -ce '
+            [.[] | select(.name == "CLI #2035" or .name == "Fork #1")
+                 | if .name == "CLI #2035" then .sha = env.LITERAL_HEAD
+                   else .sha = env.PATTERNS_HEAD | .base = env.LITERAL_HEAD end]
+            | select(length == 2)
+          ' .github/fork-pr-ci/matrix.json)
+          printf 'prs=%s\n' "$revisions" >> "$GITHUB_OUTPUT"
   checks:
     name: ${{ matrix.pr.name }} / ${{ matrix.os }}
     needs: plan
@@ -105,6 +114,13 @@ jobs:
         run: python ../harness/.github/fork-pr-ci/check.py clippy --base "$BASE_SHA"
       - name: Run workspace tests
         run: cargo test --locked --workspace --all-targets --no-fail-fast --features release
+      - name: Verify the symlink fixture with an aliased temp directory
+        run: |
+          probe=$(mktemp -d "$RUNNER_TEMP/rustic-path-alias.XXXXXX")
+          mkdir "$probe/physical"
+          ln -s "$probe/physical" "$probe/alias"
+          TMPDIR="$probe/alias" cargo test --locked --features release --test backup_restore \
+            test_backup_source_lists_preserve_explicit_symlinks -- --exact
       - name: Build Rust documentation
         if: runner.os == 'Linux'
         run: cargo doc --locked --no-deps --features release --workspace
