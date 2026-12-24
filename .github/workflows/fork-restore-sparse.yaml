@@ -1,4 +1,4 @@
-name: Fork sparse restore (CLI #2037 and Core #727)
+name: "Fork sparse restore (CLI #2037 and Core #727)"
 
 on:
   push:
@@ -12,12 +12,8 @@ permissions:
 jobs:
   restore-sparse:
     if: github.repository == 'robertpopa22/rustic'
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-26
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-26-intel]
     defaults:
       run:
         shell: bash
@@ -29,15 +25,17 @@ jobs:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_TEST_DEBUG: 0
       CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_OPT_LEVEL: 0
+      CARGO_PROFILE_TEST_CODEGEN_UNITS: 16
     steps:
-      - name: Checkout CLI #2037 with the sparse regression test
+      - name: "Checkout CLI #2037 with the sparse regression test"
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           ref: ${{ env.CLI_TEST_SHA }}
           path: cli
           fetch-depth: 2
           persist-credentials: false
-      - name: Checkout Core #727
+      - name: "Checkout Core #727"
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           repository: robertpopa22/rustic_core
@@ -46,6 +44,8 @@ jobs:
           persist-credentials: false
       - name: Verify the tested revisions
         run: |
+          test "$(uname -m)" = arm64
+          printf 'macOS runner %s (%s)\n' "$(sw_vers -productVersion)" "$(uname -m)"
           test "$(git rev-parse HEAD)" = "$CLI_TEST_SHA"
           test "$(git rev-parse HEAD^)" = "$CLI_PR_SHA"
           test "$(git -C ../core rev-parse HEAD)" = "$CORE_PR_SHA"
@@ -55,7 +55,7 @@ jobs:
         uses: dtolnay/rust-toolchain@b3b07ba8b418998c39fb20f53e8b695cdcc8de1b # v1
         with:
           toolchain: stable
-      - name: Run the sparse restore regression against Core #727
+      - name: "Run the sparse restore regression against Core #727"
         run: |
           core="$GITHUB_WORKSPACE/core/crates"
           patch="$RUNNER_TEMP/paired-restore.toml"
