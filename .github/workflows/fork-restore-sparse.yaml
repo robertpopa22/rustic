@@ -12,7 +12,7 @@ permissions:
 jobs:
   restore-sparse:
     if: github.repository == 'robertpopa22/rustic'
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 30
     defaults:
       run:
@@ -44,7 +44,7 @@ jobs:
           persist-credentials: false
       - name: Verify the tested revisions
         run: |
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = x86_64
           printf 'macOS runner %s (%s)\n' "$(sw_vers -productVersion)" "$(uname -m)"
           test "$(git rev-parse HEAD)" = "$CLI_TEST_SHA"
           test "$(git rev-parse HEAD^)" = "$CLI_PR_SHA"
