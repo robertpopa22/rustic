@@ -448,6 +448,72 @@ fn test_restore_never_keeps_hardlink_members_and_special_paths() -> TestResult<(
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+fn test_restore_verifies_sparse_files() -> TestResult<()> {
+    use std::fs::{File, read};
+    use std::os::unix::fs::{FileExt as _, MetadataExt as _};
+
+    const FILE_SIZE: u64 = 24 * 1024 * 1024;
+    const HOLE_OFFSET: u64 = 8 * 1024 * 1024;
+
+    let temp_dir = setup()?;
+    let src = temp_dir.path().join("source");
+    let dest = temp_dir.path().join("destination");
+    std::fs::create_dir(&src)?;
+    let sparse = src.join("sparse");
+    let file = File::create(&sparse)?;
+    file.set_len(FILE_SIZE)?;
+    file.write_all_at(b"first extent", 0)?;
+    file.write_all_at(b"second extent", 16 * 1024 * 1024)?;
+    let source_supports_holes = file.metadata()?.blocks() * 512 < FILE_SIZE;
+    drop(file);
+    let expected = read(&sparse)?;
+
+    rustic_runner(&temp_dir)?
+        .arg("backup")
+        .arg(&src)
+        .args(["--as-path", "/"])
+        .assert()
+        .success();
+
+    let restored = dest.join("sparse");
+    for existing in [false, true] {
+        if existing {
+            // An existing destination needs its old data cleared inside the hole.
+            File::options()
+                .write(true)
+                .open(&restored)?
+                .write_all_at(b"old data in the hole", HOLE_OFFSET)?;
+        }
+        rustic_runner(&temp_dir)?
+            .args(["restore", "latest"])
+            .arg(&dest)
+            .args([
+                "--overwrite",
+                "always",
+                "--sparse",
+                "by-content",
+                "--verify",
+            ])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("verified 1 files"));
+
+        let metadata = restored.metadata()?;
+        assert_eq!(metadata.len(), FILE_SIZE);
+        assert!(read(&restored)? == expected, "restored bytes differ");
+        if !existing && source_supports_holes {
+            assert!(
+                metadata.blocks() * 512 < FILE_SIZE,
+                "restore lost the holes"
+            );
+        }
+    }
+
+    Ok(())
+}
+
 #[test]
 fn test_ls_json_long_has_metadata() -> TestResult<()> {
     let temp_dir = setup()?;
